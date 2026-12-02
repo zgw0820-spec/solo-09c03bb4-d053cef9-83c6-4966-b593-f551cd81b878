@@ -1,0 +1,134 @@
+{
+  "schema": "gw-inspect-samples/1",
+  "description": "边缘网关巡检样例集：所有内置 C 候选与 Debian 11/12 工作器共用同一套样例，保证可比。输入经 stdin 传入巡检程序。",
+  "cases": [
+    {
+      "id": "normal",
+      "name": "健康网关（全部指标正常）",
+      "input": "# 边缘网关巡检样例：健康节点\nnode=gw-edge-01\ncpu_pct=42.5\nmem_pct=63.0\ndisk_pct=71.2\ntemp_c=58.4\nagent_running=1\n",
+      "expect": {
+        "rc": 0,
+        "stdout_contains": [
+          "candidate=",
+          "CHECK node gw-edge-01 OK",
+          "CHECK cpu_pct 42.50 OK",
+          "CHECK mem_pct 63.00 OK",
+          "CHECK disk_pct 71.20 OK",
+          "CHECK temp_c 58.40 OK",
+          "CHECK agent_running 1 OK",
+          "VERDICT=PASS",
+          "fail=0"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "disk-warn",
+      "name": "磁盘使用率 92%（超过 90% 告警线，未到 95% 失败线）",
+      "input": "node=gw-edge-02\ncpu_pct=30.0\nmem_pct=55.0\ndisk_pct=92.0\ntemp_c=60.0\nagent_running=1\n",
+      "expect": {
+        "rc": 0,
+        "stdout_contains": [
+          "CHECK disk_pct 92.00 WARN",
+          "warn=1",
+          "fail=0",
+          "VERDICT=PASS"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "disk-boundary",
+      "name": "磁盘使用率恰好 90%（WARN 阈值边界，按策略应告警）",
+      "input": "node=gw-edge-03\ncpu_pct=30.0\nmem_pct=55.0\ndisk_pct=90.0\ntemp_c=60.0\nagent_running=1\n",
+      "expect": {
+        "rc": 0,
+        "stdout_contains": [
+          "CHECK disk_pct 90.00 WARN",
+          "VERDICT=PASS"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "disk-critical",
+      "name": "磁盘使用率 97.5%（超过 95% 失败线）",
+      "input": "node=gw-edge-04\ncpu_pct=50.0\nmem_pct=70.0\ndisk_pct=97.5\ntemp_c=62.0\nagent_running=1\n",
+      "expect": {
+        "rc": 1,
+        "stdout_contains": [
+          "CHECK disk_pct 97.50 FAIL",
+          "fail=1",
+          "VERDICT=FAIL"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "temp-critical",
+      "name": "核心温度 86.2℃（超过 85℃ 失败线）",
+      "input": "node=gw-edge-05\ncpu_pct=80.0\nmem_pct=72.0\ndisk_pct=60.0\ntemp_c=86.2\nagent_running=1\n",
+      "expect": {
+        "rc": 1,
+        "stdout_contains": [
+          "CHECK temp_c 86.20 FAIL",
+          "VERDICT=FAIL"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "mem-boundary-warn",
+      "name": "内存使用率恰好 85%（WARN 阈值边界）",
+      "input": "node=gw-edge-06\ncpu_pct=40.0\nmem_pct=85.0\ndisk_pct=50.0\ntemp_c=61.0\nagent_running=1\n",
+      "expect": {
+        "rc": 0,
+        "stdout_contains": [
+          "CHECK mem_pct 85.00 WARN",
+          "VERDICT=PASS"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "agent-down",
+      "name": "巡检代理未运行（agent_running=0）",
+      "input": "node=gw-edge-07\ncpu_pct=20.0\nmem_pct=40.0\ndisk_pct=55.0\ntemp_c=55.0\nagent_running=0\n",
+      "expect": {
+        "rc": 1,
+        "stdout_contains": [
+          "CHECK agent_running 0 FAIL",
+          "VERDICT=FAIL"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "missing-metric",
+      "name": "样例缺少温度指标（数据不完整应判失败）",
+      "input": "node=gw-edge-08\ncpu_pct=35.0\nmem_pct=50.0\ndisk_pct=60.0\nagent_running=1\n",
+      "expect": {
+        "rc": 1,
+        "stdout_contains": [
+          "CHECK temp_c missing FAIL",
+          "VERDICT=FAIL"
+        ],
+        "stderr_contains": []
+      }
+    },
+    {
+      "id": "malformed-number",
+      "name": "CPU 指标为非数值（输入格式错误应退出 2 并给出原因）",
+      "input": "node=gw-edge-09\ncpu_pct=high\nmem_pct=50.0\ndisk_pct=60.0\ntemp_c=58.0\nagent_running=1\n",
+      "expect": {
+        "rc": 2,
+        "stdout_contains": [
+          "VERDICT=ERROR"
+        ],
+        "stderr_contains": [
+          "invalid numeric value for cpu_pct"
+        ]
+      }
+    }
+  ]
+}

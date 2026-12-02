@@ -1,0 +1,78 @@
+# 边缘网关双 Debian 巡检程序兼容性试跑平台
+#
+# 启动：
+#   docker compose up --build
+# 打开网页：
+#   http://localhost:8000
+# 停止：
+#   docker compose down
+#
+# 三个服务：
+#   web             FastAPI 网页 + 任务编排 + 下载门禁（宿主 8000 端口）
+#   worker-deb11    debian:11 工作器，容器内 GCC 10 编译并运行巡检样例
+#   worker-deb12    debian:12 工作器，容器内 GCC 12 编译并运行巡检样例
+# 工作器不暴露端口，通过 compose 内部网络 HTTP 拉取任务、回传结果。
+
+name: gsb-inspect-lab
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: gsb-inspect-web:latest
+    container_name: gsb-inspect-web
+    ports:
+      - "8000:8000"
+    environment:
+      CANDIDATES_DIR: /app/candidates
+      PYTHONUNBUFFERED: "1"
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5).status == 200 else 1)"
+      interval: 5s
+      timeout: 5s
+      start_period: 10s
+      retries: 20
+
+  worker-deb11:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: debian:11
+    image: gsb-inspect-worker-deb11:latest
+    container_name: gsb-worker-deb11
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      WEB_BASE_URL: http://web:8000
+      PROFILE: debian11
+      WORKER_ID: worker-deb11
+      CC: gcc
+      POLL_INTERVAL: "2"
+    restart: unless-stopped
+
+  worker-deb12:
+    build:
+      context: ./worker
+      dockerfile: Dockerfile
+      args:
+        BASE_IMAGE: debian:12
+    image: gsb-inspect-worker-deb12:latest
+    container_name: gsb-worker-deb12
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      WEB_BASE_URL: http://web:8000
+      PROFILE: debian12
+      WORKER_ID: worker-deb12
+      CC: gcc
+      POLL_INTERVAL: "2"
+    restart: unless-stopped

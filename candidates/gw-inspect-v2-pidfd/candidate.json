@@ -1,0 +1,17 @@
+{
+  "id": "gw-inspect-v2-pidfd",
+  "name": "网关巡检程序 v2（pidfd 新特性版）",
+  "version": "2.1.0",
+  "kind": "portability-trap",
+  "summary": "引入 pidfd_open() 进程探测增强；该 glibc 包装与 <sys/pidfd.h> 仅 Debian 12(glibc 2.36) 具备，Debian 11(glibc 2.31) 编译即失败。",
+  "description": "检查协议与 v1 相同，启动时额外调用 pidfd_open(getpid(),0) 并输出 FEATURE 行。用于验证平台能按‘任一侧失败即不兼容’拦截新特性候选。",
+  "source_file": "gw_inspect.c",
+  "samples_file": "../samples.json",
+  "compile": {
+    "cc": "gcc",
+    "cflags": ["-std=c11", "-Wall", "-Wextra", "-O2"],
+    "ldflags": []
+  },
+  "expectation": "deb11-compile-fail",
+  "notes": "预期 Debian 11 工作器报 fatal error: sys/pidfd.h: No such file or directory；Debian 12 全部样例通过。"
+}

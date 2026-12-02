@@ -1,0 +1,136 @@
+{
+  "ok": true,
+  "deb11_real_toolchain": true,
+  "checks": [
+    {
+      "name": "FastAPI 网页启动并响应 /api/health",
+      "ok": true,
+      "detail": "pid=2716"
+    },
+    {
+      "name": "两个 Debian 工作器注册在线并上报 GCC 版本",
+      "ok": true,
+      "detail": "deb11=gcc-10 (Debian 10.2.1-6) 10.2.1 20210110 | deb12=gcc (Debian 12.2.0-14+deb12u1) 12.2.0"
+    },
+    {
+      "name": "Debian 11 工作器使用真实 bullseye GCC 10 工具链",
+      "ok": true,
+      "detail": "gcc-10 (Debian 10.2.1-6) 10.2.1 20210110"
+    },
+    {
+      "name": "创建全候选轮次 R1（3 候选 × 2 环境 = 6 项试跑）",
+      "ok": true,
+      "detail": "R-20261202-132149-891d"
+    },
+    {
+      "name": "R1 六项试跑全部执行完毕（含单项延迟）",
+      "ok": true,
+      "detail": "passed_jobs=3 failed_jobs=3"
+    },
+    {
+      "name": "单独调慢的 V2@Debian11 注入了 ≥3000ms 延迟",
+      "ok": true,
+      "detail": "delay_applied_ms=3000"
+    },
+    {
+      "name": "V3@Debian12 的 1s 延迟同样生效",
+      "ok": true,
+      "detail": "delay_applied_ms=1000"
+    },
+    {
+      "name": "V1@Debian11 编译成功且 9 个样例全过",
+      "ok": true,
+      "detail": "gcc=gcc-10 (Debian 10.2.1-6) 10.2.1 20210110 counts={'total': 9, 'passed': 9, 'failed': 0, 'skipped': 0}"
+    },
+    {
+      "name": "V1@Debian12 编译成功且 9 个样例全过",
+      "ok": true,
+      "detail": "gcc=gcc (Debian 12.2.0-14+deb12u1) 12.2.0 counts={'total': 9, 'passed': 9, 'failed': 0, 'skipped': 0}"
+    },
+    {
+      "name": "R1 判定 V1 双端兼容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "V2@Debian12 编译通过、样例全过且输出 pidfd_open=ok",
+      "ok": true,
+      "detail": "feature=True counts={'total': 9, 'passed': 9, 'failed': 0, 'skipped': 0}"
+    },
+    {
+      "name": "V2@Debian11(GCC10/glibc2.31) 编译失败，原因指向 sys/pidfd.h 缺失",
+      "ok": true,
+      "detail": "stderr 末尾:    26 | #include <sys/pidfd.h>   /* 仅 glibc >= 2.36 (Debian 12) 提供；Debian 11 缺失 */ |       |          ^~~~~~~~~~~~~ | compilation terminated."
+    },
+    {
+      "name": "R1 判定 V2 不兼容（任一侧失败即拦截）",
+      "ok": true,
+      "detail": "[debian11] 编译/链接失败（gcc-10 (Debian 10.2.1-6) 10.2.1 20210110）：/tmp/gsb-e2e-runs/J-38c669cbcb/gw_inspect.c:26:10: fatal error: sys/pidfd.h: No such file or directory /    26 | #include <sys/pidfd.h>   /* 仅 glibc >= 2.36 (Debian 12) 提供；Debian 11 缺失 */ /       |          ^~~~~~~~~~~~~ / compilation terminated."
+    },
+    {
+      "name": "V3 两侧均编译成功",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "V3@Debian11 的 disk-boundary 样例按预期失败并给出原因",
+      "ok": true,
+      "detail": "[\"标准输出缺少期望片段：'CHECK disk_pct 90.00 WARN'\"]"
+    },
+    {
+      "name": "V3@Debian12 的 disk-boundary 样例同样失败（候选自身缺陷，与 OS 无关）",
+      "ok": true,
+      "detail": "[\"标准输出缺少期望片段：'CHECK disk_pct 90.00 WARN'\"]"
+    },
+    {
+      "name": "R1 判定 V3 不兼容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "R1/V1 下载返回 200 且为 gzip tar",
+      "ok": true,
+      "detail": "bytes=5805"
+    },
+    {
+      "name": "R1/gw-inspect-v2-pidfd 下载被门禁拒绝(409)",
+      "ok": true,
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v2-pidfd \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132149-891d \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round_'"
+    },
+    {
+      "name": "R1/gw-inspect-v3-boundary-bug 下载被门禁拒绝(409)",
+      "ok": true,
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v3-boundary-bug \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132149-891d \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",'"
+    },
+    {
+      "name": "新轮 R2 在试跑完成前下载被拒(409)（旧轮结果不放行新轮）",
+      "ok": true,
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v1-stable \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132155-1b3e \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round'"
+    },
+    {
+      "name": "旧轮 R1 的 V1 下载仍可用（轮次记录各自独立）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "R2 自身双端通过后 V1 下载放行(200)",
+      "ok": true,
+      "detail": "code=200"
+    },
+    {
+      "name": "排队中的试跑项可单独调整延迟",
+      "ok": true,
+      "detail": "排队中调整延迟 2s 成功"
+    },
+    {
+      "name": "终态任务改延迟被拒绝(409)",
+      "ok": true,
+      "detail": "job_status=failed"
+    },
+    {
+      "name": "状态快照包含 R1/R2/R3 三轮历史",
+      "ok": true,
+      "detail": "rounds=3"
+    }
+  ]
+}

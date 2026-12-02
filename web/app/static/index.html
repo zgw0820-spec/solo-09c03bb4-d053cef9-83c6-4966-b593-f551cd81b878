@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>边缘网关巡检程序 · 双 Debian 兼容性试跑平台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">GW</div>
+        <div>
+          <h1>边缘网关巡检程序 · 双 Debian 兼容性试跑平台</h1>
+          <p>内置 C 源码 → Debian 11 / 12 工作器各用 GCC 编译 → 实际运行同一套巡检样例 → 双端通过方可下载</p>
+        </div>
+      </div>
+      <div class="topbar-status">
+        <span id="api-health" class="pill pill-muted">连接中…</span>
+        <div id="worker-chips" class="worker-chips"></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- 流程说明 -->
+    <section class="pipeline" aria-label="流程">
+      <div class="pipe-step"><b>1</b><span>选择内置 C 源码</span></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step"><b>2</b><span>FastAPI 建轮次派任务</span></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step"><b>3</b><span>Debian 11 GCC 10 编译+跑样例</span></div>
+      <div class="pipe-plus">＋</div>
+      <div class="pipe-step"><b>4</b><span>Debian 12 GCC 12 编译+跑样例</span></div>
+      <div class="pipe-arrow">→</div>
+      <div class="pipe-step"><b>5</b><span>同候选双端通过 → 解锁下载</span></div>
+    </section>
+
+    <!-- 轮次控制条 -->
+    <section class="panel round-bar">
+      <div class="round-bar-left">
+        <label class="round-select-label" for="round-select">当前查看轮次</label>
+        <select id="round-select" class="select"></select>
+        <span id="round-badge" class="round-badge">暂无轮次</span>
+      </div>
+      <div class="round-bar-right">
+        <span class="hint" id="round-hint">每次试跑都会生成独立新轮次；旧轮结果不会为新轮放行。</span>
+        <button id="btn-run-all" class="btn btn-primary">▶ 全部候选试跑（双端）</button>
+      </div>
+    </section>
+
+    <!-- 候选源码卡片 -->
+    <section>
+      <h2 class="section-title">内置 C 候选源码 <span class="section-sub" id="candidate-count"></span></h2>
+      <div id="candidate-grid" class="candidate-grid"></div>
+    </section>
+
+    <!-- 轮次试跑矩阵 -->
+    <section class="panel matrix-panel">
+      <div class="matrix-head">
+        <h2 class="section-title" style="margin:0">本轮试跑明细</h2>
+        <div class="matrix-legend">
+          <span class="chip chip-queued">等待排队</span>
+          <span class="chip chip-running">试跑中</span>
+          <span class="chip chip-succeeded">通过</span>
+          <span class="chip chip-failed">不通过</span>
+          <span class="chip chip-compatible">双端兼容·可下载</span>
+          <span class="chip chip-incompatible">不兼容</span>
+        </div>
+      </div>
+      <div id="matrix-empty" class="empty-state">
+        <div class="empty-icon">📋</div>
+        <p>还没有试跑轮次。在上方候选卡片中设置某项延迟（可选），点击「试跑此源码」，或直接「全部候选试跑」。</p>
+        <p class="hint">两个 Debian 工作器由 Docker Compose 启动后会自动认领任务；也可用 <code>scripts/e2e_smoke.py</code> 在本机模拟。</p>
+      </div>
+      <div id="matrix-wrap" class="table-wrap" hidden>
+        <table class="matrix-table">
+          <thead>
+            <tr>
+              <th class="col-candidate">候选 / 轮次结论</th>
+              <th class="col-env">Debian 11 · bullseye<br /><small>GCC 10 / glibc 2.31</small></th>
+              <th class="col-env">Debian 12 · bookworm<br /><small>GCC 12 / glibc 2.36</small></th>
+            </tr>
+          </thead>
+          <tbody id="matrix-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <p>
+        交付物：<code>docker-compose.yml</code>（web + worker-deb11 + worker-deb12）·
+        FastAPI 后端 <code>web/app</code> · 工作器 <code>worker/agent.py</code> + <code>worker/runner.py</code> ·
+        内置源码 <code>candidates/</code>。
+      </p>
+      <p class="hint">下载门禁按轮次隔离：<code>GET /api/rounds/{轮次}/candidates/{候选}/download</code> 仅在该轮双端均通过时返回源码包，否则 409。</p>
+    </footer>
+  </main>
+
+  <!-- 源码查看弹窗 -->
+  <div id="source-modal" class="modal-overlay" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="source-modal-title">源码</h3>
+        <div class="modal-actions">
+          <span id="source-modal-sha" class="hint mono"></span>
+          <button class="btn btn-ghost" id="source-modal-close">关闭</button>
+        </div>
+      </div>
+      <pre class="source-pre" id="source-modal-body"></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

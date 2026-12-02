@@ -1,0 +1,13 @@
+# Docker 构建上下文排除项
+.git/
+.gitignore
+.venv/
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+docs/
+scripts/
+*.md
+!web/requirements.txt

@@ -1,0 +1,17 @@
+{
+  "id": "gw-inspect-v3-boundary-bug",
+  "name": "网关巡检程序 v3（边界阈值缺陷版）",
+  "version": "0.9.3",
+  "kind": "logic-bug",
+  "summary": "可在 Debian 11/12 正常编译，但磁盘 90% 告警边界误写为严格大于，disk-boundary 样例在两侧均失败。",
+  "description": "旧逻辑改写候选，协议与 v1 相同。用于验证样例级比对能抓住与操作系统无关的候选自身缺陷，两侧都不会放行。",
+  "source_file": "gw_inspect.c",
+  "samples_file": "../samples.json",
+  "compile": {
+    "cc": "gcc",
+    "cflags": ["-std=c11", "-Wall", "-Wextra", "-O2"],
+    "ldflags": []
+  },
+  "expectation": "both-sample-fail",
+  "notes": "预期两侧编译成功，但 disk-boundary 用例实际输出 CHECK disk_pct 90.00 OK，与期望 WARN 不符。"
+}

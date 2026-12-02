@@ -1,0 +1,13 @@
+[agent e2e-deb11] 13:21:48 启动 agent web=http://127.0.0.1:8000 profile=debian11 worker_id=e2e-deb11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc
+[agent e2e-deb11] 13:21:48 环境: Debian GNU/Linux 12 (bookworm) | gcc-10 (Debian 10.2.1-6) 10.2.1 20210110 | python 3.11.2
+[agent e2e-deb11] 13:21:48 已注册到网页
+[agent e2e-deb11] 13:21:51 认领任务 J-38c669cbcb candidate=gw-inspect-v2-pidfd profile=debian11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc delay=3.0s
+[agent e2e-deb11] 13:21:54 任务 J-38c669cbcb 完成 ok=False samples={'total': 9, 'passed': 0, 'failed': 0, 'skipped': 9} 耗时=3147ms
+[agent e2e-deb11] 13:21:54 认领任务 J-97776a2c32 candidate=gw-inspect-v1-stable profile=debian11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc delay=0.0s
+[agent e2e-deb11] 13:21:54 任务 J-97776a2c32 完成 ok=True samples={'total': 9, 'passed': 9, 'failed': 0, 'skipped': 0} 耗时=141ms
+[agent e2e-deb11] 13:21:54 认领任务 J-fd43303b71 candidate=gw-inspect-v3-boundary-bug profile=debian11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc delay=0.0s
+[agent e2e-deb11] 13:21:55 任务 J-fd43303b71 完成 ok=False samples={'total': 9, 'passed': 8, 'failed': 1, 'skipped': 0} 耗时=350ms
+[agent e2e-deb11] 13:21:58 认领任务 J-170c4192af candidate=gw-inspect-v1-stable profile=debian11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc delay=0.0s
+[agent e2e-deb11] 13:21:58 任务 J-170c4192af 完成 ok=True samples={'total': 9, 'passed': 9, 'failed': 0, 'skipped': 0} 耗时=168ms
+[agent e2e-deb11] 13:22:01 认领任务 J-d117a42c08 candidate=gw-inspect-v3-boundary-bug profile=debian11 cc=/tmp/gsb-dl/deb11-root/deb11-gcc delay=2.0s
+[agent e2e-deb11] 13:22:03 任务 J-d117a42c08 完成 ok=False samples={'total': 9, 'passed': 8, 'failed': 1, 'skipped': 0} 耗时=2229ms

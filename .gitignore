@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# 本地自测产物（工具链与运行日志在 /tmp 或 docs/e2e-logs）
+docs/e2e-logs/
+*.tmp
+
+# 编辑器/系统
+.DS_Store

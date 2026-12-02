@@ -1,0 +1,17 @@
+{
+  "id": "gw-inspect-v1-stable",
+  "name": "网关巡检程序 v1（稳定兼容版）",
+  "version": "1.0.0",
+  "kind": "stable",
+  "summary": "严格 C11、仅用长期稳定的 libc 接口的巡检程序，9 个样例全部通过，预期 Debian 11/12 双端兼容。",
+  "description": "读取 key=value 巡检样例（CPU/内存/磁盘/温度/代理存活），按阈值输出逐项 CHECK 与 SUMMARY 判定，退出码 0=PASS、1=有 FAIL、2=样例格式错误。无新版本 glibc 依赖。",
+  "source_file": "gw_inspect.c",
+  "samples_file": "../samples.json",
+  "compile": {
+    "cc": "gcc",
+    "cflags": ["-std=c11", "-Wall", "-Wextra", "-O2"],
+    "ldflags": []
+  },
+  "expectation": "both-pass",
+  "notes": "推荐交付给值班员下载的候选。"
+}
