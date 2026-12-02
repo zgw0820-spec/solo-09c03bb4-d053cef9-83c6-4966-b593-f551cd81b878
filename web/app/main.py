@@ -16,11 +16,14 @@ from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from .artifacts import build_verified_tarball
-from .schemas import CreateRoundRequest, JobDelayRequest, ClaimRequest, StartRequest
+from .schemas import (
+    CreateRoundRequest, JobDelayRequest,
+    ReclaimRequest, ThresholdRequest,
+)
 from .store import MAX_DELAY_SECONDS, PROFILES, store
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -136,20 +139,50 @@ def api_download(rid: str, cid: str) -> Response:
     )
 
 
+# ---------------- 值班员：磁盘余量门槛与回收 ----------------
+
+@app.put("/api/workers/{worker_id}/disk-threshold")
+@app.post("/api/workers/{worker_id}/disk-threshold")
+def api_set_threshold(worker_id: str, req: ThresholdRequest) -> Dict[str, Any]:
+    ok, msg = store.set_disk_threshold(worker_id, int(req.min_free_bytes))
+    if not ok:
+        status = 404 if msg == "未知工作器" else 422
+        raise HTTPException(status, msg)
+    return {"ok": True, "worker_id": worker_id, "min_free_bytes": req.min_free_bytes}
+
+
+@app.post("/api/workers/{worker_id}/reclaim", status_code=202)
+def api_request_reclaim(worker_id: str, req: ReclaimRequest) -> Dict[str, Any]:
+    cmd, msg = store.request_reclaim(worker_id, req.reason or "operator-reclaim")
+    if cmd is None:
+        status = 404 if msg == "未知工作器" else 409
+        raise HTTPException(status, msg)
+    return {"ok": True, "command": cmd}
+
+
 # ---------------- 工作器 API ----------------
 
 @app.post("/api/worker/register")
 async def worker_register(request: Request) -> Dict[str, Any]:
     info = await request.json()
     rec = store.register_worker(info or {})
-    return {"ok": True, "worker_id": rec["worker_id"], "server_time": store.state_snapshot()["server_time"]}
+    return {
+        "ok": True,
+        "worker_id": rec["worker_id"],
+        "server_time": store.state_snapshot()["server_time"],
+        "command": store.worker_command_for(rec["worker_id"]),
+    }
 
 
 @app.post("/api/worker/heartbeat")
 async def worker_heartbeat(request: Request) -> Dict[str, Any]:
     info = await request.json()
     rec = store.heartbeat(info or {})
-    return {"ok": True, "worker_id": rec["worker_id"]}
+    return {
+        "ok": True,
+        "worker_id": rec["worker_id"],
+        "command": store.worker_command_for(rec["worker_id"]),
+    }
 
 
 @app.post("/api/worker/claim")
@@ -159,10 +192,23 @@ async def worker_claim(request: Request) -> Dict[str, Any]:
     worker_id = (body or {}).get("worker_id", "unknown-worker")
     if profile not in PROFILES:
         raise HTTPException(400, f"未知 profile: {profile}（应为 debian11/debian12）")
-    claimed = store.claim_job(profile, worker_id)
-    if claimed is None:
-        return {"job": None}
-    return claimed
+    # 认领请求携带的最新磁盘读数并入工作器信息，保证服务端门禁用的是最新值
+    disk = (body or {}).get("disk")
+    if isinstance(disk, dict):
+        store.merge_worker_disk(worker_id, profile, body)
+    return store.claim_job(profile, worker_id)
+
+
+@app.post("/api/worker/commands")
+async def worker_commands(request: Request) -> Dict[str, Any]:
+    """工作器在试跑期间由独立轮询线程拉取命令（门槛更新/回收），
+    使回收不必等待当前试跑结束。"""
+    body = await request.json() or {}
+    worker_id = body.get("worker_id", "unknown-worker")
+    disk = body.get("disk")
+    if isinstance(disk, dict):
+        store.merge_worker_disk(worker_id, body.get("profile", ""), body)
+    return {"ok": True, "command": store.worker_command_for(worker_id)}
 
 
 @app.post("/api/worker/start")
@@ -185,6 +231,15 @@ async def worker_result(request: Request) -> Dict[str, Any]:
     if not ok:
         raise HTTPException(409 if "不一致" in msg or "拒绝" in msg else 404, msg)
     return {"ok": True}
+
+
+@app.post("/api/worker/reclaim-result")
+async def worker_reclaim_result(request: Request) -> Dict[str, Any]:
+    body = await request.json()
+    ok, msg = store.submit_reclaim_result(body or {})
+    if not ok:
+        raise HTTPException(404, msg)
+    return {"ok": True, "reclaim_id": (body or {}).get("reclaim_id")}
 
 
 @app.get("/api/openapi.json", include_in_schema=False)

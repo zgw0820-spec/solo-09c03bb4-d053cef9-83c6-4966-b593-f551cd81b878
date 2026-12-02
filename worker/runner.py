@@ -22,6 +22,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+import diskspace  # 同目录模块：试跑目录标记由其常量定义（同目录无包名也可导入）
+
 LOG_CAP = 12000          # 单路输出保留上限，避免状态膨胀
 DEFAULT_COMPILE_TIMEOUT = 180
 DEFAULT_SAMPLE_TIMEOUT = 30
@@ -145,15 +147,6 @@ def execute_trial(job: Dict[str, Any], work_root: str = "/tmp/gsb-runs") -> Dict
     cases: List[Dict[str, Any]] = job.get("samples", []) or []
     profile = str(job.get("profile", "unknown"))
 
-    delay_seconds = float(job.get("delay_seconds", 0) or 0)
-    delay_applied_ms = 0
-    delay_note = ""
-    if delay_seconds > 0:
-        # 单独调慢某一项试跑：在真正编译前注入等待，页面可观察到该项长时间处于运行态。
-        time.sleep(delay_seconds)
-        delay_applied_ms = int(delay_seconds * 1000)
-        delay_note = f"已按设置注入 {delay_seconds:g}s 额外延迟"
-
     cc = str(candidate.get("cc", "gcc") or "gcc")
     cflags = list(candidate.get("cflags", []) or [])
     ldflags = list(candidate.get("ldflags", []) or [])
@@ -165,8 +158,34 @@ def execute_trial(job: Dict[str, Any], work_root: str = "/tmp/gsb-runs") -> Dict
     safe_id = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in job_id)
     workdir = os.path.join(work_root, safe_id)
     if os.path.exists(workdir):
+        # 同一 job 重跑：先清掉上次残留（正常路径下目录在试跑结束后保留，
+        # 由值班员触发的回收统一清理，见 diskspace.reclaim_workdir）
         shutil.rmtree(workdir, ignore_errors=True)
     os.makedirs(workdir, exist_ok=True)
+
+    # 平台标记：diskspace 回收只清理带该标记的目录，绝不触碰 WORK_ROOT 下其它内容
+    try:
+        with open(os.path.join(workdir, diskspace.GSB_TRIAL_MARKER), "w", encoding="utf-8") as fh:
+            json.dump({
+                "job_id": job_id,
+                "round_id": round_id,
+                "candidate_id": candidate.get("id", job.get("candidate_id", "?")),
+                "profile": profile,
+                "created_at": started_at,
+            }, fh, ensure_ascii=False)
+    except OSError:
+        pass  # 标记写不进不影响试跑本身，只是该目录不会被回收器识别
+
+    # 注入延迟放在工作目录建立之后：延迟期间该试跑目录已带标记存在，
+    # 此时发起回收必须把它当作“在用目录”保留（真实试跑的编译/样例阶段同理）
+    delay_seconds = float(job.get("delay_seconds", 0) or 0)
+    delay_applied_ms = 0
+    delay_note = ""
+    if delay_seconds > 0:
+        # 单独调慢某一项试跑：在真正编译前注入等待，页面可观察到该项长时间处于运行态。
+        time.sleep(delay_seconds)
+        delay_applied_ms = int(delay_seconds * 1000)
+        delay_note = f"已按设置注入 {delay_seconds:g}s 额外延迟"
 
     src_path = os.path.join(workdir, os.path.basename(source_name))
     bin_path = os.path.join(workdir, "gw_inspect_bin")

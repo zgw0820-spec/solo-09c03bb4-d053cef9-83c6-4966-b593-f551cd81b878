@@ -37,6 +37,23 @@
       <div class="pipe-step"><b>5</b><span>同候选双端通过 → 解锁下载</span></div>
     </section>
 
+    <!-- 工作器磁盘余量与回收 -->
+    <section class="panel worker-panel">
+      <div class="matrix-head">
+        <h2 class="section-title" style="margin:0">工作器试跑盘 · 余量门槛与回收</h2>
+        <div class="matrix-legend">
+          <span class="chip chip-succeeded">余量达标·接单中</span>
+          <span class="chip chip-failed">余量不足/读不到·已暂停</span>
+          <span class="chip chip-running">回收中</span>
+        </div>
+      </div>
+      <p class="hint" style="margin:6px 0 12px">
+        余量由工作器实测并随心跳上报；低于门槛或读不到时该工作器自动暂停接单，未认领的试跑继续排队且尝试次数不变。
+        回收只清理本机已不再使用的试跑目录，仍在试跑中的目录即使租约过期也保留；余量恢复到门槛以上自动恢复接单。
+      </p>
+      <div id="worker-disk-grid" class="worker-disk-grid"></div>
+    </section>
+
     <!-- 轮次控制条 -->
     <section class="panel round-bar">
       <div class="round-bar-left">

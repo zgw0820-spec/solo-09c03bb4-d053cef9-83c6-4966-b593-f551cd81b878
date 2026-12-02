@@ -45,6 +45,11 @@ JOB_STATUSES = {"queued", "claimed", "running", "succeeded", "failed"}
 LEASE_TIMEOUT_SECONDS = 240
 WORKER_ONLINE_SECONDS = 45
 MAX_DELAY_SECONDS = 120
+# 磁盘余量门槛上下限（字节），防止值班员误填把工作器永久挂起
+MIN_FREE_LIMITS = (0, 1024 * 1024 * 1024 * 1024)  # 0 ~ 1 TiB
+DEFAULT_MIN_FREE_BYTES = 64 * 1024 * 1024          # 与工作器内置默认一致：64 MiB
+# 回收命令下发后多久未被工作器取走则自动撤销（离线保护），单位秒
+RECLAIM_COMMAND_TTL = 120
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CANDIDATES_DIR = _REPO_ROOT / "candidates"
@@ -120,6 +125,12 @@ class Store:
         self.workers: Dict[str, Dict[str, Any]] = {}
         self.rounds: Dict[str, Dict[str, Any]] = {}
         self.current_round_id: Optional[str] = None
+        # 值班员为每个工作器设置的磁盘余量门槛（worker_id -> 字节）；
+        # 未设置时工作器以自身内置默认值为准，网页快照仍展示其实际上报门槛。
+        self.disk_thresholds: Dict[str, int] = {}
+        # 回收编排：worker_id -> 待下发命令；worker_id -> 最近一次回收报告
+        self.reclaim_pending: Dict[str, Dict[str, Any]] = {}
+        self.reclaim_results: Dict[str, Dict[str, Any]] = {}
 
     # ---------- 候选目录 ----------
 
@@ -151,6 +162,7 @@ class Store:
         wid = info.get("worker_id") or f"{info.get('profile', '?')}-unknown"
         now = time.time()
         prev = self.workers.get(wid, {})
+        disk = info.get("disk") if isinstance(info.get("disk"), dict) else None
         rec = {
             "worker_id": wid,
             "profile": info.get("profile", prev.get("profile", "")),
@@ -158,9 +170,48 @@ class Store:
             "registered_at": prev.get("registered_at", now),
             "last_seen": now,
             "jobs_done": prev.get("jobs_done", 0),
+            # 试跑盘状态（由工作器实测后随心跳/认领上报）
+            "disk": disk if disk is not None else prev.get("disk"),
+            "disk_updated_at": now if disk is not None else prev.get("disk_updated_at"),
+            "min_free_bytes": self._effective_threshold_locked(wid, info),
+            "accepting_jobs": bool(info.get("accepting_jobs", True)),
+            "pause_reason": info.get("pause_reason", "") or prev.get("pause_reason", ""),
+            "pause_reason_text": info.get("pause_reason_text", "") or prev.get("pause_reason_text", ""),
+            "active_job_ids": list(info.get("active_job_ids") or prev.get("active_job_ids") or []),
+            "reclaim_running": bool(info.get("reclaim_running", False)),
+            "last_reclaim_id": (info.get("last_reclaim") or {}).get("reclaim_id")
+                               if isinstance(info.get("last_reclaim"), dict)
+                               else prev.get("last_reclaim_id"),
         }
         self.workers[wid] = rec
         return rec
+
+    def _effective_threshold_locked(self, wid: str, info: Optional[Dict[str, Any]] = None) -> int:
+        """网页显式配置优先；否则采用工作器上报值；再否则用内置默认。"""
+        if wid in self.disk_thresholds:
+            return self.disk_thresholds[wid]
+        if info and isinstance(info.get("min_free_bytes"), int):
+            return max(0, int(info["min_free_bytes"]))
+        prev = self.workers.get(wid, {})
+        return int(prev.get("min_free_bytes", DEFAULT_MIN_FREE_BYTES))
+
+    def _worker_pause_locked(self, rec: Dict[str, Any]) -> Dict[str, Any]:
+        """服务端视角的暂停判定（与工作器本机自门禁同一规则，双重保险）。"""
+        disk = rec.get("disk")
+        threshold = int(rec.get("min_free_bytes", DEFAULT_MIN_FREE_BYTES))
+        if not isinstance(disk, dict):
+            return {"paused": True, "reason": "disk-unreadable",
+                    "reason_text": "尚未收到工作器的磁盘余量上报"}
+        if not disk.get("readable"):
+            return {"paused": True, "reason": "disk-unreadable",
+                    "reason_text": f"试跑盘余量读不到：{disk.get('error') or 'statvfs 失败'}"}
+        free = int(disk.get("free_bytes", 0))
+        if free < threshold:
+            return {"paused": True, "reason": "below-threshold",
+                    "reason_text": (f"可用余量 {free} B 低于门槛 {threshold} B"
+                                    f"（差 {threshold - free} B）")}
+        return {"paused": False, "reason": "ok",
+                "reason_text": f"可用余量 {free} B ≥ 门槛 {threshold} B"}
 
     def register_worker(self, info: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
@@ -168,7 +219,142 @@ class Store:
 
     def heartbeat(self, info: Dict[str, Any]) -> Dict[str, Any]:
         with self._lock:
-            return self._upsert_worker(info)
+            rec = self._upsert_worker(info)
+            # 工作器可能在注册后首次完成回收并补报 last_reclaim
+            lr = info.get("last_reclaim") if isinstance(info, dict) else None
+            if isinstance(lr, dict) and lr.get("reclaim_id"):
+                rid = lr["reclaim_id"]
+                if not self.reclaim_results.get(rec["worker_id"], {}).get("reclaim_id") == rid:
+                    self._store_reclaim_result_locked(rec["worker_id"], lr)
+            return rec
+
+    def set_disk_threshold(self, worker_id: str, min_free_bytes: int) -> tuple[bool, str]:
+        lo, hi = MIN_FREE_LIMITS
+        if not (lo <= min_free_bytes <= hi):
+            return False, f"门槛需在 {lo}–{hi} 字节之间"
+        with self._lock:
+            if worker_id not in self.workers:
+                return False, "未知工作器"
+            self.disk_thresholds[worker_id] = int(min_free_bytes)
+            # 立即刷新该工作器快照中的生效门槛与暂停状态
+            rec = self.workers[worker_id]
+            rec["min_free_bytes"] = int(min_free_bytes)
+            gate = self._worker_pause_locked(rec)
+            rec["accepting_jobs"] = not gate["paused"]
+            rec["pause_reason"] = gate["reason"] if gate["paused"] else ""
+            rec["pause_reason_text"] = gate["reason_text"] if gate["paused"] else ""
+            # 下次心跳/认领即随命令通道下发给工作器
+            return True, "ok"
+
+    def request_reclaim(self, worker_id: str,
+                        reason: str = "operator-reclaim") -> tuple[Optional[Dict[str, Any]], str]:
+        with self._lock:
+            if worker_id not in self.workers:
+                return None, "未知工作器"
+            rec = self.workers[worker_id]
+            if rec.get("reclaim_running"):
+                return None, "该工作器已有回收任务在执行，请等待其完成"
+            reclaim_id = short_id("RC", 10)
+            cmd = {
+                "reclaim_id": reclaim_id,
+                "worker_id": worker_id,
+                "reason": reason or "operator-reclaim",
+                "requested_at": utc_now_iso(),
+                "requested_ts": time.time(),
+                "status": "pending",
+            }
+            self.reclaim_pending[worker_id] = cmd
+            rec["reclaim_running"] = True
+            return cmd, "ok"
+
+    def submit_reclaim_result(self, report: Dict[str, Any]) -> tuple[bool, str]:
+        with self._lock:
+            wid = report.get("worker_id", "")
+            if wid not in self.workers:
+                return False, f"未知工作器: {wid}"
+            self._store_reclaim_result_locked(wid, report)
+            # 回收后工作器会立刻心跳；这里依据其最新上报重算暂停状态，
+            # 若余量已达门槛则自动恢复接单（无需人工干预）。
+            rec = self.workers[wid]
+            gate = self._worker_pause_locked(rec)
+            rec["accepting_jobs"] = not gate["paused"]
+            rec["pause_reason"] = gate["reason"] if gate["paused"] else ""
+            rec["pause_reason_text"] = gate["reason_text"] if gate["paused"] else ""
+            rec["reclaim_running"] = False
+            return True, "ok"
+
+    def _store_reclaim_result_locked(self, wid: str, report: Dict[str, Any]) -> None:
+        stored = dict(report)
+        stored["received_at"] = utc_now_iso()
+        # 与待下发命令对账（可能工作器在补报心跳里带过来，pending 已被取走也无妨）
+        pending = self.reclaim_pending.get(wid)
+        if pending and pending.get("reclaim_id") == stored.get("reclaim_id"):
+            self.reclaim_pending.pop(wid, None)
+        self.reclaim_results[wid] = stored
+        if wid in self.workers:
+            self.workers[wid]["last_reclaim_id"] = stored.get("reclaim_id")
+            self.workers[wid]["reclaim_running"] = False
+
+    def _worker_command_locked(self, wid: str) -> Optional[Dict[str, Any]]:
+        """构造随心跳/认领响应下发的命令（门槛同步 + 回收）。"""
+        # 回收命令超时保护：工作器离线等原因长时间未取走，则撤销并允许重新发起
+        pending = self.reclaim_pending.get(wid)
+        if pending and (time.time() - float(pending.get("requested_ts", 0))) > RECLAIM_COMMAND_TTL:
+            self.reclaim_pending.pop(wid, None)
+            if self.workers.get(wid):
+                self.workers[wid]["reclaim_running"] = False
+            pending = None
+        cmd: Dict[str, Any] = {}
+        # 始终回传当前生效门槛（网页显式配置优先，否则为工作器上报/内置默认），
+        # 保证两侧门禁判定口径一致
+        if wid in self.workers:
+            cmd["min_free_bytes"] = int(self.workers[wid].get(
+                "min_free_bytes", DEFAULT_MIN_FREE_BYTES))
+            cmd["threshold_source"] = ("web-config" if wid in self.disk_thresholds
+                                       else "worker-reported")
+        if pending:
+            # 标记为已下发但保留到结果回传，防止命令丢失（HTTP 下心跳会重复带）
+            cmd["reclaim"] = {"reclaim_id": pending["reclaim_id"],
+                              "reason": pending["reason"]}
+            if self.workers.get(wid):
+                self.workers[wid]["reclaim_running"] = True
+        return cmd or None
+
+    def worker_command_for(self, wid: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            return self._worker_command_locked(wid)
+
+    def merge_worker_disk(self, worker_id: str, profile: str, body: Dict[str, Any]) -> None:
+        """把认领请求中携带的磁盘读数/门槛合并进工作器记录（心跳之外的最新数据点）。"""
+        with self._lock:
+            if worker_id not in self.workers:
+                # 尚未注册就来认领：建一条最小记录，等注册/心跳补齐环境信息
+                self._upsert_worker({
+                    "worker_id": worker_id, "profile": profile,
+                    "disk": body.get("disk"),
+                    "min_free_bytes": body.get("min_free_bytes"),
+                    "accepting_jobs": body.get("accepting_jobs", True),
+                })
+                return
+            rec = self.workers[worker_id]
+            disk = body.get("disk")
+            if isinstance(disk, dict):
+                rec["disk"] = disk
+                rec["disk_updated_at"] = time.time()
+            if isinstance(body.get("min_free_bytes"), int) and worker_id not in self.disk_thresholds:
+                rec["min_free_bytes"] = max(0, int(body["min_free_bytes"]))
+            gate = self._worker_pause_locked(rec)
+            rec["accepting_jobs"] = not gate["paused"]
+            rec["pause_reason"] = gate["reason"] if gate["paused"] else ""
+            rec["pause_reason_text"] = gate["reason_text"] if gate["paused"] else ""
+            # info 字典同步一份，供 _upsert_worker 下次心跳延续字段
+            rec.setdefault("info", {}).update({
+                "disk": rec["disk"],
+                "min_free_bytes": rec["min_free_bytes"],
+                "accepting_jobs": rec["accepting_jobs"],
+                "pause_reason": rec["pause_reason"],
+                "pause_reason_text": rec["pause_reason_text"],
+            })
 
     def worker_snapshot(self) -> List[Dict[str, Any]]:
         now = time.time()
@@ -177,6 +363,9 @@ class Store:
             for rec in self.workers.values():
                 age = now - rec["last_seen"]
                 info = rec.get("info", {})
+                gate = self._worker_pause_locked(rec)
+                disk = rec.get("disk")
+                threshold = int(rec.get("min_free_bytes", DEFAULT_MIN_FREE_BYTES))
                 result.append({
                     "worker_id": rec["worker_id"],
                     "profile": rec["profile"],
@@ -187,6 +376,20 @@ class Store:
                     "os": info.get("os", {}),
                     "gcc": info.get("gcc", {}),
                     "cc": info.get("cc", "gcc"),
+                    "work_root": info.get("work_root", ""),
+                    # ---- 磁盘余量与接单门禁 ----
+                    "disk": disk,
+                    "disk_updated_at": rec.get("disk_updated_at"),
+                    "min_free_bytes": threshold,
+                    "threshold_configured": rec["worker_id"] in self.disk_thresholds,
+                    "accepting_jobs": (not gate["paused"]) and (age <= WORKER_ONLINE_SECONDS),
+                    "paused": gate["paused"],
+                    "pause_reason": gate["reason"],
+                    "pause_reason_text": gate["reason_text"],
+                    "active_job_ids": rec.get("active_job_ids", []),
+                    "reclaim_running": rec.get("reclaim_running", False),
+                    "reclaim_pending": rec["worker_id"] in self.reclaim_pending,
+                    "last_reclaim": self.reclaim_results.get(rec["worker_id"]),
                 })
             result.sort(key=lambda w: (w["profile"], w["worker_id"]))
             return result
@@ -284,11 +487,41 @@ class Store:
                     job["updated_at"] = utc_now_iso()
                     job["updated_ts"] = now
 
-    def claim_job(self, profile: str, worker_id: str) -> Optional[Dict[str, Any]]:
+    def claim_job(self, profile: str, worker_id: str) -> Dict[str, Any]:
+        """认领任务。
+
+        返回字典（而非 Optional），可能形态：
+          {"job": None}                         无排队任务；
+          {"job": None, "paused": True, ...}    磁盘门槛拦截，任务保持 queued、
+                                                attempts 不增加；
+          {"job": payload}                      正常派发。
+        所有形态都可能附带 "command"（门槛更新/回收命令）。
+        """
         with self._lock:
             now = time.time()
             self._reap_leases_locked(now)
             self._touch_worker_locked(worker_id, profile)
+            command = self._worker_command_locked(worker_id)
+            rec = self.workers.get(worker_id)
+            if rec is not None:
+                # 认领 body 里的磁盘字段已在 main.py 经 merge_worker_disk 并入 rec，
+                # 这里直接用刷新后的数据重算门禁。
+                gate = self._worker_pause_locked(rec)
+                if gate["paused"]:
+                    rec["accepting_jobs"] = False
+                    rec["pause_reason"] = gate["reason"]
+                    rec["pause_reason_text"] = gate["reason_text"]
+                    return {
+                        "job": None,
+                        "paused": True,
+                        "pause_reason": gate["reason"],
+                        "pause_reason_text": gate["reason_text"],
+                        "min_free_bytes": rec.get("min_free_bytes", DEFAULT_MIN_FREE_BYTES),
+                        "command": command,
+                    }
+                rec["accepting_jobs"] = True
+                rec["pause_reason"] = ""
+                rec["pause_reason_text"] = ""
             # FIFO：按创建时间，其次 id
             candidates_jobs = []
             for rnd in self.rounds.values():
@@ -296,7 +529,7 @@ class Store:
                     if job["profile"] == profile and job["status"] == "queued":
                         candidates_jobs.append(job)
             if not candidates_jobs:
-                return None
+                return {"job": None, "command": command}
             job = sorted(candidates_jobs, key=lambda j: (j["created_ts"], j["id"]))[0]
             job["status"] = "claimed"
             job["attempts"] += 1
@@ -324,7 +557,7 @@ class Store:
                 },
                 "samples": c["samples"],
             }
-            return {"job": payload}
+            return {"job": payload, "command": command}
 
     def start_job(self, job_id: str, worker_id: str) -> bool:
         with self._lock:
@@ -337,6 +570,14 @@ class Store:
                 job["updated_at"] = job["started_at"]
                 job["updated_ts"] = time.time()
             self._touch_worker_locked(worker_id, job["profile"])
+            # 服务端权威维护“本机在用试跑”清单（心跳也会用工作器视角对账覆盖）
+            rec = self.workers.get(worker_id)
+            if rec is not None:
+                active = list(rec.get("active_job_ids") or [])
+                if job_id not in active:
+                    active.append(job_id)
+                rec["active_job_ids"] = active
+                rec.setdefault("info", {})["active_job_ids"] = active
             return True
 
     def submit_result(self, result: Dict[str, Any]) -> tuple[bool, str]:
@@ -358,6 +599,11 @@ class Store:
             if worker_id and worker_id in self.workers:
                 self.workers[worker_id]["jobs_done"] += 1
                 self.workers[worker_id]["last_seen"] = time.time()
+                # 试跑终态：从本机在用清单移除
+                rec = self.workers[worker_id]
+                active = [j for j in (rec.get("active_job_ids") or []) if j != job_id]
+                rec["active_job_ids"] = active
+                rec.setdefault("info", {})["active_job_ids"] = active
             self._refresh_round_status_locked(job["round_id"])
             return True, "ok"
 

@@ -89,13 +89,199 @@ function renderWorkers() {
     const gcc = (w.gcc && w.gcc.version) ? w.gcc.version : (w.cc || 'gcc');
     const os = (w.os && w.os.pretty_name) || p;
     const cls = w.online ? 'live' : 'dead';
-    html += `<span class="worker-chip" title="${escapeHtml(os)}｜已完成任务 ${w.jobs_done}｜最近心跳 ${w.last_seen_seconds}s 前">
+    const diskTxt = formatDiskBrief(w);
+    html += `<span class="worker-chip ${w.paused ? 'chip-paused' : ''}" title="${escapeHtml(os)}｜已完成任务 ${w.jobs_done}｜最近心跳 ${w.last_seen_seconds}s 前｜${escapeHtml(diskTxt)}">
       <span class="dot ${cls}"></span>
       <b>${PROFILE_LABEL[p]}</b>
       <span class="wc-meta">${escapeHtml(gcc.split(')').pop().trim().slice(0, 42))}</span>
+      <span class="wc-disk">${escapeHtml(diskTxt)}</span>
     </span>`;
   });
   box.innerHTML = html;
+}
+
+function fmtBytes(n) {
+  if (n == null || !Number.isFinite(Number(n))) return '—';
+  n = Number(n);
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  let i = 0;
+  let v = n;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+function formatDiskBrief(w) {
+  const d = w.disk;
+  if (!d) return '磁盘：未上报';
+  if (!d.readable) return '磁盘：读不到 ⚠';
+  return `可用 ${fmtBytes(d.free_bytes)} / ${fmtBytes(d.total_bytes)}`;
+}
+
+/* ---------------- 工作器磁盘面板 ---------------- */
+
+let workerPanelSig = '';
+
+function renderWorkerDiskPanel() {
+  const grid = $('#worker-disk-grid');
+  if (!state) return;
+  const workers = state.workers || [];
+  const sig = JSON.stringify(workers.map((w) => [
+    w.worker_id, w.online, w.paused, w.accepting_jobs, w.min_free_bytes,
+    w.disk && [w.disk.readable, w.disk.free_bytes, w.disk.total_bytes, w.disk.error],
+    w.reclaim_running, w.reclaim_pending,
+    w.last_reclaim && [w.last_reclaim.reclaim_id, w.last_reclaim.reclaimed_count,
+      w.last_reclaim.kept_active_count, (w.last_reclaim.errors || []).length,
+      w.last_reclaim.finished_at],
+  ]));
+  if (sig === workerPanelSig && grid.children.length) return;
+  workerPanelSig = sig;
+
+  if (!workers.length) {
+    grid.innerHTML = '<div class="empty-state"><p>尚无工作器注册。Docker Compose 启动后两个 Debian 工作器会自动注册并上报磁盘余量。</p></div>';
+    return;
+  }
+  grid.innerHTML = workers.map(renderWorkerDiskCard).join('');
+}
+
+function renderWorkerDiskCard(w) {
+  const d = w.disk;
+  const onlineCls = w.online ? '' : ' offline';
+  const paused = !!w.paused;
+  const statusCls = paused ? 'card-bad' : 'card-ok';
+  const statusText = !w.online ? '离线（心跳超时）'
+    : paused ? (w.pause_reason === 'disk-unreadable' ? '已暂停 · 磁盘读不到' : '已暂停 · 余量低于门槛')
+    : '接单中 · 余量达标';
+  const pct = d && d.readable && d.total_bytes > 0
+    ? Math.min(100, Math.max(0, 100 - (d.free_bytes / d.total_bytes) * 100)) : 0;
+  const barCls = paused ? 'bar-danger' : pct >= 85 ? 'bar-warn' : 'bar-ok';
+
+  let diskBody;
+  if (!d) {
+    diskBody = '<div class="disk-unread">尚未收到磁盘上报，等待工作器心跳…</div>';
+  } else if (!d.readable) {
+    diskBody = `<div class="disk-unread">⚠ 余量读不到：${escapeHtml(d.error || 'statvfs 失败')}</div>`;
+  } else {
+    diskBody = `
+      <div class="disk-meter">
+        <div class="disk-bar"><div class="disk-bar-fill ${barCls}" style="width:${pct.toFixed(1)}%"></div></div>
+        <div class="disk-nums">
+          <span><b>可用</b> ${fmtBytes(d.free_bytes)}</span>
+          <span><b>总量</b> ${fmtBytes(d.total_bytes)}</span>
+          <span><b>已用</b> ${pct.toFixed(1)}%</span>
+          ${d.free_override ? '<span class="tag tag-warn" title="演示环境注入的读数覆盖">注入读数</span>' : ''}
+        </div>
+      </div>`;
+  }
+
+  const thresholdMiB = Math.round((w.min_free_bytes || 0) / 1024 / 1024);
+  const reclaim = w.last_reclaim;
+  const reclaimBusy = w.reclaim_running || w.reclaim_pending;
+
+  return `<article class="worker-disk-card ${statusCls}${onlineCls}" data-wid="${escapeHtml(w.worker_id)}">
+    <div class="wd-head">
+      <div>
+        <h3>${escapeHtml(PROFILE_LABEL[w.profile] || w.profile)} <small>${escapeHtml(w.worker_id)}</small></h3>
+        <div class="wd-os">${escapeHtml((w.os && w.os.pretty_name) || '')} · ${escapeHtml((w.gcc && w.gcc.version) || w.cc || '')}</div>
+      </div>
+      <span class="wd-status ${statusCls}"><span class="dot ${paused || !w.online ? 'dead' : 'live'}"></span>${escapeHtml(statusText)}</span>
+    </div>
+    ${diskBody}
+    ${paused ? `<div class="pause-reason">⏸ 暂停原因：${escapeHtml(w.pause_reason_text || '余量不足或读不到')}
+      <div class="hint">未认领的试跑保持排队，尝试次数不变；余量恢复后自动接单。</div></div>` : ''}
+    <div class="wd-threshold">
+      <label>最低余量门槛
+        <input type="number" min="0" max="1048576" step="1" value="${thresholdMiB}"
+          id="threshold-${escapeHtml(w.worker_id)}" title="单位 MiB；保存后随心跳/认领下发到该工作器" /> MiB
+      </label>
+      <button class="btn btn-ghost btn-small" data-action="set-threshold" data-wid="${escapeHtml(w.worker_id)}">保存门槛</button>
+      <button class="btn btn-reclaim btn-small" data-action="request-reclaim" data-wid="${escapeHtml(w.worker_id)}"
+        ${reclaimBusy ? 'disabled' : ''}>
+        ${reclaimBusy ? '♻ 回收进行中…' : '♻ 发起回收'}
+      </button>
+    </div>
+    ${w.active_job_ids && w.active_job_ids.length
+      ? `<div class="wd-active">本机试跑中（回收时保留）：<code>${w.active_job_ids.map(escapeHtml).join('</code>, <code>')}</code></div>` : ''}
+    ${renderReclaimBox(reclaim, reclaimBusy)}
+  </article>`;
+}
+
+function renderReclaimBox(reclaim, busy) {
+  if (!reclaim && !busy) {
+    return '<div class="reclaim-box empty">暂无回收记录。试跑期间也可发起回收，仅清理本机已不用的试跑目录。</div>';
+  }
+  if (!reclaim) {
+    return '<div class="reclaim-box">♻ 回收命令已下发，等待工作器回报…</div>';
+  }
+  const items = reclaim.items || [];
+  const failed = items.filter((it) => it.action === 'failed');
+  const kept = items.filter((it) => it.action === 'kept-active');
+  const cleaned = items.filter((it) => it.action === 'reclaimed');
+  const skipped = items.filter((it) => it.action === 'skipped');
+  const beforeFree = reclaim.before && reclaim.before.readable ? fmtBytes(reclaim.before.free_bytes) : '—';
+  const afterFree = reclaim.after && reclaim.after.readable ? fmtBytes(reclaim.after.free_bytes) : '—';
+  const rows = items.map((it) => {
+    const cls = it.action === 'reclaimed' ? 'rc-ok'
+      : it.action === 'failed' ? 'rc-fail'
+      : it.action === 'kept-active' ? 'rc-keep' : 'rc-skip';
+    const label = { reclaimed: '已清理', 'kept-active': '保留(在用)', failed: '清理失败', skipped: '跳过' }[it.action] || it.action;
+    return `<li class="${cls}"><code>${escapeHtml(it.name)}</code> <b>${label}</b>
+      <span class="hint">${fmtBytes(it.bytes)} · ${escapeHtml(it.reason || '')}</span></li>`;
+  }).join('');
+  return `<div class="reclaim-box">
+    <div class="reclaim-head">♻ 最近回收 <code>${escapeHtml(reclaim.reclaim_id || '')}</code>
+      <span class="hint">${escapeHtml(reclaim.finished_at || '')} · 耗时 ${reclaim.duration_ms ?? '?'}ms · 原因 ${escapeHtml(reclaim.reason || '')}</span></div>
+    <div class="reclaim-stats">
+      <span>清理 <b>${reclaim.reclaimed_count ?? cleaned.length}</b> 个 / ${fmtBytes(reclaim.reclaimed_bytes)}</span>
+      <span>保留在用 <b>${reclaim.kept_active_count ?? kept.length}</b> 个</span>
+      <span>失败 <b class="${failed.length ? 'txt-danger' : ''}">${(reclaim.errors || []).length || failed.length}</b> 项</span>
+      <span>可用余量 <b>${beforeFree} → ${afterFree}</b></span>
+    </div>
+    <details class="reclaim-details" ${failed.length || kept.length ? 'open' : ''}>
+      <summary>逐项明细（清理 ${cleaned.length} / 保留 ${kept.length} / 失败 ${failed.length} / 跳过 ${skipped.length}）</summary>
+      <ul class="reclaim-items">${rows || '<li class="hint">无候选目录</li>'}</ul>
+      ${(reclaim.errors || []).length ? `<div class="reason-box"><b>未能清理/错误</b><ul>${
+        reclaim.errors.map((e) => `<li>${escapeHtml(e)}</li>`).join('')}</ul></div>` : ''}
+    </details>
+  </div>`;
+}
+
+async function setThreshold(wid, btn) {
+  const input = document.getElementById(`threshold-${wid}`);
+  const mib = parseFloat(input ? input.value : '');
+  if (!Number.isFinite(mib) || mib < 0) { toast('门槛需为 ≥0 的 MiB 数', 'error'); return; }
+  const bytes = Math.round(mib * 1024 * 1024);
+  btn.disabled = true;
+  try {
+    await api(`/api/workers/${encodeURIComponent(wid)}/disk-threshold`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ min_free_bytes: bytes }),
+    });
+    toast(`已保存 ${wid} 的最低余量门槛：${mib} MiB（${bytes} B），将随下次心跳/认领下发`, 'success');
+    workerPanelSig = '';
+    await fetchState();
+  } catch (e) {
+    toast('保存门槛失败：' + e.message, 'error');
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function requestReclaim(wid, btn) {
+  btn.disabled = true;
+  try {
+    const data = await api(`/api/workers/${encodeURIComponent(wid)}/reclaim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason: 'operator-reclaim' }),
+    });
+    toast(`已向 ${wid} 下发回收命令 ${data.command.reclaim_id}；工作器只清理本机已不用的试跑目录`, 'success');
+    workerPanelSig = '';
+    await fetchState();
+  } catch (e) {
+    toast('发起回收失败：' + e.message, 'error');
+    btn.disabled = false;
+  }
 }
 
 /* ---------------- 轮次选择 ---------------- */
@@ -250,9 +436,12 @@ document.addEventListener('click', (e) => {
   if (!btn) return;
   const action = btn.dataset.action;
   const cid = btn.dataset.cid;
+  const wid = btn.dataset.wid;
   if (action === 'run-one') launchRound([cid], btn);
   else if (action === 'source') openSource(cid);
   else if (action === 'apply-delay') applyJobDelay(btn.dataset.jid, btn);
+  else if (action === 'set-threshold') setThreshold(wid, btn);
+  else if (action === 'request-reclaim') requestReclaim(wid, btn);
 });
 
 async function applyJobDelay(jid, btn) {
@@ -486,6 +675,7 @@ function renderSample(s) {
 function renderAll() {
   if (!state) return;
   renderWorkers();
+  renderWorkerDiskPanel();
   renderRoundSelect();
   renderCandidateCards();
   if (viewMode === 'live') {

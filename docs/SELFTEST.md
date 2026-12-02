@@ -20,6 +20,13 @@
 | 另选源码重跑 | 卡片「试跑此源码（双端）」只建含该候选的新轮；「全部试跑」建全量轮；轮次下拉可看历史 | E2E R1=3 候选、R2=仅 V1、R3=仅 V3，三轮独立 |
 | 旧轮结果不能给新轮放行 | 轮次唯一 id；结果校验 round/profile/job 一致；下载只认 URL 的 round_id；源码 SHA256 入任务 | E2E：R1 的 V1 已通过，R2 建后轮次完成前下载 R2/V1 → 409 `ROUND_NOT_VERIFIED`；R2 通过后才 200；R1 旧包始终可下。pytest 含串轮伪造结果 409 |
 | 交付前核对改动并自测、说明实现/实测/未完成 | 本文件 + `README.md` + `scripts/selfcheck.sh` + `scripts/e2e_smoke.py` | 见下 |
+| 工作器卡片显示试跑盘实际可用空间 | 工作器 `diskspace.measure_disk()`（statvfs）随 register/heartbeat/claim/commands 上报；`store.worker_snapshot()` 输出 `disk`；前端 `renderWorkerDiskCard()` 占用条+字节 | `e2e_disk_demo.py` 断言两工作器上报可读 `free_bytes`；HTTP 冒烟页面含面板 |
+| 值班员设置最低余量门槛 | `PUT /api/workers/{id}/disk-threshold`（0–1TiB 校验）+ `store.disk_thresholds`；命令通道 `min_free_bytes/threshold_source` 下发，agent `DiskController` 采用 | pytest：抬门槛→暂停；越界 422、未知工作器 404；E2E 500MiB 门槛生效日志 |
+| 余量低于门槛或读不到→暂停接单，未领试跑排队、尝试次数不变 | 工作器本机自门禁（`DiskController.gate_state`）+ 网页 `store._worker_pause_locked/claim_job` 双兜底；暂停直接返回不派发，`attempts` 不增加 | E2E：暂停后两个 deb12 任务持续 `queued/attempts=0`；读不到切换 `disk-unreadable`；pytest 同源断言 |
+| 发起回收，只清本机已不用的试跑目录 | `POST /api/workers/{id}/reclaim` → 命令通道；agent 独立命令轮询线程（试跑期间可收）→ `diskspace.reclaim_workdir` 仅认 `.gsb-trial` 标记目录 | E2E：deb11/deb12 回收清理旧目录；pytest：无标记/符号链接/外部目录均跳过 |
+| 在用目录即使租约过期也保留 | runner 建目录即写 `.gsb-trial`；回收用初始快照 + 删除前实时 `is_active` 复查；服务端 start/result 维护 `active_job_ids` | E2E：20s 长试跑期间回收，`kept-active` 保留该目录且试跑最终 succeeded；pytest 实时回调用例 |
+| 回收结果（含未能清理项）网页展示 | `POST /api/worker/reclaim-result` 存 `reclaim_results`；前端逐项渲染 清理/保留/跳过/失败、字节、错误与前后余量 | E2E：报告含 items/before/after；pytest：failed 项进 errors 并在快照可见 |
+| 腾空间后余量达标自动恢复接单 | 回收结果/心跳/认领均重算门禁；达标即 `accepting_jobs=true`，无需重启 | E2E：删除注入文件后自动恢复，排队任务被认领且 `attempts` 仅为 1 |
 
 ## 2. 系统架构与数据流
 
@@ -104,12 +111,24 @@ Debian 12 宿主 GCC12 侧（`/tmp/gsb-results/*-deb12.json`）：
 
 ### 4.4 API 测试
 
-`cd web && .venv/bin/python -m pytest tests/test_api.py -q` → **7 passed**。
-覆盖：健康/目录/源码哈希；建轮参数校验；完整轮次下载包内容（gzip/tar/VERIFIED）；
+`cd web && .venv/bin/python -m pytest tests/ -q` → **16 passed**
+（`test_api.py` 7 个 + `test_disk.py` 9 个）。
+`test_api.py` 覆盖：健康/目录/源码哈希；建轮参数校验；完整轮次下载包内容（gzip/tar/VERIFIED）；
 **轮次隔离（R-A 通过不解锁新建 R-B 的下载，R-B 完成后才 200，R-A 旧包仍 200）**；
 同轮 V1 已兼容而 V2 仍 running 时 V1 可下载；单侧失败 409；
 延迟建轮带入/排队 PATCH/越界 422/终态 PATCH 409；串轮伪造结果 409、未知任务 404；
 工作器注册在线与非法 profile 400。
+
+`test_disk.py` 新增覆盖（磁盘门禁与回收）：
+
+- 健康工作器快照含可读 `disk` 与门槛、默认接单；
+- 抬门槛后服务端 `paused/below-threshold`，认领被拦截且任务保持 `queued/attempts=0`；
+- `disk-unreadable` 暂停；门槛越界 422、未知工作器 404；
+- 回收 202 → 重复发起 409 → 心跳命令通道带 `reclaim/min_free_bytes` →
+  结果回传（清理/保留/失败逐项 + errors）→ 余量达标后自动恢复并成功认领；
+- `diskspace` 本机语义：只清带 `.gsb-trial` 标记目录、在用目录保留、
+  无标记外部目录与越界符号链接跳过、故障注入开关、只读目录清理失败入账、
+  实时 `is_active` 回调保护回收期间新认领的试跑。
 
 ### 4.5 全链路 E2E（真实进程，26 项断言全过）
 
@@ -202,7 +221,48 @@ gw-inspect-v1-stable/VERIFIED.txt
 `docs/sample-verified-bundle.tar.gz`（仅作包格式样例；正式下载始终由
 `/api/rounds/{rid}/candidates/{cid}/download` 按轮次门禁实时生成）。
 
-## 5. 未能在本沙箱完成的事项（如实说明）
+## 5. 磁盘余量/回收专项 E2E（真实进程，19 项断言全过）
+
+`.venv/bin/python scripts/e2e_disk_demo.py` → 退出码 0，
+结构化报告 `docs/disk-demo-report.json`（`"ok": true`，19/19），
+进程日志 `docs/e2e-logs/disk-demo-{web,worker-deb11,worker-deb12}.log`。
+
+该脚本与生产同链路（真实 uvicorn + 两个真实 agent + 真实 GCC），通过
+`GSB_DISK_FAULTS=1` 的控制文件注入磁盘故障，完整演练：
+
+1. 开局两工作器上报真实 `statvfs` 读数并正常接单，跑通一轮双端试跑（真实 GCC，
+   本机留下带 `.gsb-trial` 标记的工作目录）；
+2. 把 deb12 门槛抬到 500 MiB，并把上报可用量压到 10 MiB → 该工作器
+   `below-threshold` 暂停，deb11 不受影响；新轮次两个 deb12 任务持续
+   `queued` 且 `attempts=0`（断言暂停不消耗重试次数）；
+3. 置入 `.gsb-force-disk-error` → 暂停原因切换为 `disk-unreadable`，页面可见；
+4. deb11 发起 20s 长试跑（工作目录在延迟前已建好），**试跑期间**发起回收：
+   独立命令轮询线程秒级收到命令，长试跑目录判 `kept-active` 保留，
+   旧目录被清理；长试跑随后正常 `succeeded` 且目录仍在；
+5. deb12 低余量下回收，报告含逐项 `action` 与回收前后余量；注入未解除时仍暂停
+   （证明“光回收不足以恢复，必须余量达标”）；
+6. 删除注入文件模拟腾出空间 → 工作器自动恢复接单，原排队任务被认领执行，
+   `attempts` 恰为 1，并重新生成带标记工作目录。
+
+关键工作器日志（一次真实运行）：
+
+```
+[agent disk-deb12] 采用网页下发的磁盘余量门槛: 524288000 B（500.0 MiB）
+[agent disk-deb12] 暂停接单：可用余量 10485760 B 低于门槛 524288000 B（差 513802240 B）（未认领试跑继续排队，尝试次数不变）
+[agent disk-deb12] 暂停接单：试跑盘余量读不到：注入故障：磁盘余量读取被模拟为不可用（...）
+[agent disk-deb11] 开始回收 RC-...（原因=disk-pressure-demo，保留在用目录 ['J-1520074206']）
+[agent disk-deb11] 回收 RC-... 完成：回收 3 个目录/75166 B，保留在用 1 个，失败 0 项，可用余量 ... → ...
+[agent disk-deb11] 任务 J-1520074206 完成 ok=True samples={'total': 9, 'passed': 9 ...} 耗时=20160ms
+```
+
+设计上的两条安全不变量（均有自动化断言）：
+
+- **回收只认标记目录**：`WORK_ROOT` 下无 `.gsb-trial` 的文件/目录、符号链接一律跳过，
+  且对每个条目做 `realpath` 越界校验，删除动作不可能逃出工作目录；
+- **在用目录双保险**：回收开始快照 + `shutil.rmtree` 前的实时 `is_active` 复查，
+  覆盖“回收开始后才认领”的时间窗；是否保留只看本机实时在用清单，与网页租约过期无关。
+
+## 6. 未能在本沙箱完成的事项（如实说明）
 
 1. **没有实际执行 `docker compose up --build`**：本沙箱无 Docker CLI、无 `/var/run/docker.sock`、
    无 root/sudo，且 Docker Hub  registry 连接超时。交付的 Compose/Dockerfile 已通过：
@@ -214,21 +274,31 @@ gw-inspect-v1-stable/VERIFIED.txt
    在本机跑通（4.5），与容器内差异仅在于：容器内 agent 的 Python/OS 是 debian:11 原生、
    `gcc` 即 GCC10；本机 E2E 的 deb11 agent 进程跑在宿主 Python3.11/Debian12 上，
    仅编译器通过包装器换成真实 bullseye GCC10/glibc2.31。
-2. 状态为内存态，web 重启丢失轮次（README“已知限制”已说明，存储接口集中在 `store.py` 可扩展持久化）。
-3. 未做浏览器手工点击（无浏览器环境）；前端逻辑通过静态资源可达性 + 其调用的全部 API
-   由 E2E/pytest 覆盖，DOM 渲染函数经代码审查。
+   磁盘告急/回收/恢复流程同理已由 `e2e_disk_demo.py` 用同一套 agent/runner/diskspace 代码
+   真实跑通（第 5 节）；Compose 中每个工作器的 `WORK_ROOT` 独立 256 MiB tmpfs 挂载、
+   `MIN_FREE_BYTES`/`GSB_DISK_FAULTS` 环境变量均通过 YAML 断言，tmpfs 长语法需
+   Compose v2.10+（在有 Docker 的环境首次 `up --build` 是交付后最后一次确认）。
+2. 状态为内存态，web 重启丢失轮次与门槛/回收记录（README“已知限制”已说明，
+   存储接口集中在 `store.py` 可扩展持久化；门槛当前也只保存在内存，重启后回到工作器内置默认）。
+3. 未做浏览器手工点击（无浏览器环境）；前端逻辑通过静态资源可达性（`node --check` 通过、
+   `/` 与 `/static/*` 200）+ 其调用的全部 API 由 E2E/pytest 覆盖，DOM 渲染函数经代码审查。
+4. 故障注入控制文件（`.gsb-free-bytes`/`.gsb-force-disk-error`）仅在 `GSB_DISK_FAULTS=1`
+   时生效；生产 Compose 默认 `0`，此时控制文件不参与任何逻辑，零副作用。
 
-## 6. 复现实验命令
+## 7. 复现实验命令
 
 ```bash
 # 一次性自测（pytest + 双侧矩阵；自动发现 /tmp/gsb-dl/deb11-root/deb11-gcc）
 bash /workspace/scripts/selfcheck.sh
 
-# 若尚无 Debian11 工具链：
+# 若尚无 Debian11 工具链（bullseye 已归档，脚本自动回退 archive.debian.org）：
 python3 /workspace/scripts/fetch_deb11_toolchain.py
 
 # 全链路 E2E（约 1–2 分钟，自动起停服务/工作器）
 /workspace/.venv/bin/python /workspace/scripts/e2e_smoke.py
+
+# 磁盘余量/暂停/回收/恢复专项 E2E（约 1 分钟，19 项断言）
+/workspace/.venv/bin/python /workspace/scripts/e2e_disk_demo.py
 
 # Docker 交付路径（在有 Docker 的环境）
 cd /workspace && docker compose up --build   # 然后访问 http://localhost:8000

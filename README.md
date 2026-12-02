@@ -13,7 +13,11 @@ C 巡检程序。本仓库交付一个 **FastAPI 网页 + 两个 Debian 工作�
 - 支持对单个 `候选 × 环境` 试跑注入额外延迟（单独调慢一项）、
   选择任意源码另开新轮重跑、历史轮次查看；
 - **轮次严格隔离**：下载门禁按 `round_id × candidate_id` 判定，
-  旧轮通过记录不能为新轮放行。
+  旧轮通过记录不能为新轮放行；
+- **工作器试跑盘余量管理**：卡片显示每台工作器试跑盘的实测可用/总量，
+  值班员可设置最低余量门槛、发起本机回收；余量低于门槛或读不到时该工作器
+  自动暂停接单（未认领试跑继续排队、尝试次数不变），回收只清理本机已不用的
+  试跑目录、在用目录即使租约过期也保留，余量恢复后自动恢复接单。
 
 ## 快速开始（Docker Compose，交付主路径）
 
@@ -69,6 +73,55 @@ python3 scripts/fetch_deb11_toolchain.py
 
 实测结果与证据见 **[`docs/SELFTEST.md`](docs/SELFTEST.md)**。
 
+## 工作器试跑盘：余量门槛、暂停与回收
+
+页面「工作器试跑盘 · 余量门槛与回收」面板（每个工作器一张卡）提供：
+
+- **实际可用空间**：工作器用 `statvfs` 实测 `WORK_ROOT` 所在盘，随心跳上报
+  总量/已用/可用字节与占用条；读数失败时卡片显示「读不到」并按暂停处理。
+- **最低余量门槛**：值班员按 MiB 设置并保存（`PUT /api/workers/{id}/disk-threshold`），
+  网页随心跳/认领/命令通道下发；工作器本机默认 64 MiB（`MIN_FREE_BYTES`）兜底。
+- **自动暂停/恢复（双重门禁）**：
+  - 可用余量 `< 门槛` 或余量读不到 → 工作器本机自门禁**且**网页服务端兜底，
+    都不再派发任务；未认领的试跑保持 `queued`、`attempts` **不增加**；
+  - 回收结束或有人另行腾出空间，工作器重新测得余量 `≥ 门槛` 即**自动恢复接单**，
+    排队任务随后被认领（此时 `attempts` 才计为 1）。
+- **回收（试跑期间也可发起）**：`POST /api/workers/{id}/reclaim` 下发命令，
+  工作器由独立命令轮询线程秒级接收（不被正在执行的试跑阻塞），
+  只删除 `WORK_ROOT` 下带 `.gsb-trial` 标记、且当前不在 `active_job_ids` 中的
+  试跑目录；**仍在使用的目录即使网页侧租约过期也保留**（删除前还有实时复查）。
+  回收结果逐项回传：清理/保留/跳过/失败条目、各自字节、错误项与回收前后余量，
+  页面完整展示「未能清理的项」。
+
+### 磁盘告急 → 回收 → 恢复 的演示
+
+- **Docker Compose（交付主路径）**：两个工作器的 `WORK_ROOT` 挂在独立 256 MiB tmpfs 上，
+  与镜像根分区隔离。真实写满：
+
+  ```bash
+  docker compose up --build
+  docker compose exec worker-deb12 sh -c 'dd if=/dev/zero of=/tmp/gsb-runs/fill bs=1M count=220'
+  # 网页观察 deb12 卡片变红、暂停原因出现、新试跑在该侧排队且 attempts=0；
+  # 点「发起回收」（或 rm 该 fill 文件）→ 余量恢复 → 卡片自动转回接单中。
+  ```
+
+  无特权/不便写盘时，把工作器环境变量 `GSB_DISK_FAULTS=1`，用控制文件模拟
+  （生产默认 `0`，控制文件完全不参与逻辑）：
+
+  ```bash
+  docker compose exec worker-deb12 sh -c 'echo 1048576 > /tmp/gsb-runs/.gsb-free-bytes'  # 仅剩 1 MiB
+  docker compose exec worker-deb12 sh -c 'touch /tmp/gsb-runs/.gsb-force-disk-error'     # 模拟读不到
+  ```
+
+- **无 Docker 本机演示（与容器同一份代码）**：
+
+  ```bash
+  /workspace/.venv/bin/python scripts/e2e_disk_demo.py
+  # 真实 uvicorn + 两个真实 agent + 真实 GCC，19 项断言：
+  # 告急暂停、读不到暂停、排队 attempts 不变、试跑期间回收保留在用目录、
+  # 回收逐项明细、腾空间后自动恢复且 attempts 仅计 1。报告 docs/disk-demo-report.json
+  ```
+
 ## 目录结构
 
 ```
@@ -86,8 +139,9 @@ web/
   tests/test_api.py           # 7 个 TestClient 用例（门禁/轮次隔离/延迟/串轮防护）
 worker/
   Dockerfile                  # ARG BASE_IMAGE=debian:11|debian:12，装 gcc/libc6-dev/python3
-  agent.py                    # 工作器代理：注册/心跳/认领/开工/回传（纯标准库，Py3.9+）
+  agent.py                    # 工作器代理：注册/心跳/认领/开工/回传 + 磁盘门禁 + 命令轮询回收
   runner.py                   # 编译 + 逐样例运行 + 判定引擎（agent 与本地 CLI 共用）
+  diskspace.py                # 试跑盘 statvfs 探测 + 安全回收（标记识别/在用保留/越界防护/故障注入）
 candidates/
   samples.json                # 三候选共用的 9 条巡检样例（输入 + 期望）
   gw-inspect-v1-stable/       # 候选1：稳定 C11，预期双端 9/9 通过（放行下载）
@@ -134,12 +188,18 @@ docs/SELFTEST.md               # 实现说明、实测记录与未完成项
 - `GET /api/rounds`、`GET /api/rounds/{rid}`
 - `PATCH /api/jobs/{jid}/delay` `{"delay_seconds":n}`（仅排队中可改，0–120s）
 - `GET /api/rounds/{rid}/candidates/{cid}/download`（门禁；未通过返回 409）
+- `PUT /api/workers/{wid}/disk-threshold` `{"min_free_bytes":n}`（设置最低余量门槛，字节）
+- `POST /api/workers/{wid}/reclaim` `{"reason":"..."}`（发起本机回收，202 带回执 id）
 
 工作器（`worker/agent.py` 调用）：
 
-- `POST /api/worker/register`、`POST /api/worker/heartbeat`
-- `POST /api/worker/claim` `{"profile":"debian11|debian12","worker_id":...}` → 任务载荷或 `{job:null}`
+- `POST /api/worker/register`、`POST /api/worker/heartbeat`（均携带 `disk/min_free_bytes/accepting_jobs`，
+  响应里带 `command` 命令通道）
+- `POST /api/worker/commands`（试跑期间独立轮询线程拉取门槛/回收命令）
+- `POST /api/worker/claim` `{"profile":"debian11|debian12","worker_id":...,"disk":...}` → 任务载荷、
+  `{job:null}` 或 `{job:null,"paused":true,...}`（门槛拦截，不计尝试次数）
 - `POST /api/worker/start`、`POST /api/worker/result`（完整编译/样例结构化结果）
+- `POST /api/worker/reclaim-result`（回收逐项报告：清理/保留/跳过/失败 + 前后余量）
 
 ## 轮次与放行语义
 
@@ -150,11 +210,15 @@ docs/SELFTEST.md               # 实现说明、实测记录与未完成项
   任一失败 → `incompatible` 并汇总失败原因；未终态 → `running`；
 - 下载端点只认 URL 中的 `round_id`：旧轮通过、其它候选通过都不能让新轮/未通过候选放行；
 - 工作器认领有租约超时（240s，重试 3 次）与 FIFO 队列；工作器 45s 无心跳判定离线。
+- 磁盘暂停与租约重试相互独立：暂停期间任务不被认领、`attempts` 不变；
+  只有真正派发（claimed）才会计一次尝试。回收依据工作器实时 `active_job_ids`，
+  与网页租约是否过期无关——本机在用目录一律保留。
 
 ## 已知限制 / 未完成项
 
-1. 状态保存在 FastAPI 进程内存（线程安全），`web` 重启后轮次历史清空；
-   Compose 中 `web` 无重启时不影响演示。如需持久化可加卷 + JSON/SQLite（接口已隔离在 `store.py`）。
+1. 状态保存在 FastAPI 进程内存（线程安全），`web` 重启后轮次历史、磁盘门槛与回收记录清空；
+   工作器重启后以自身 `MIN_FREE_BYTES` 默认门槛重新上报。Compose 中 `web` 无重启时不影响演示。
+   如需持久化可加卷 + JSON/SQLite（接口已隔离在 `store.py`）。
 2. 本交付沙箱**没有 Docker 守护进程/套接字**，因此未能在本机实际执行
    `docker compose up --build`；Compose 文件与两个 Dockerfile 已做 YAML/语法/逻辑核对，
    并在本机用“真实 Debian 11 GCC10 工具链前缀 + 真实 agent/uvicorn 进程”

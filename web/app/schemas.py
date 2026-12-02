@@ -1,7 +1,7 @@
 """请求体模型。"""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +24,15 @@ class JobDelayRequest(BaseModel):
 class StartRequest(BaseModel):
     job_id: str
     worker_id: str = "unknown-worker"
+
+
+class ThresholdRequest(BaseModel):
+    # 试跑盘最低可用余量（字节）；0–1 TiB，服务端再次校验
+    min_free_bytes: int = Field(ge=0, le=1024 * 1024 * 1024 * 1024)
+
+
+class ReclaimRequest(BaseModel):
+    reason: Optional[str] = Field(default="operator-reclaim", max_length=200)
 
 
 class WorkerInfo(BaseModel):

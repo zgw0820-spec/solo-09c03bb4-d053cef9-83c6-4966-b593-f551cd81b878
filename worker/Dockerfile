@@ -11,7 +11,12 @@ ENV DEBIAN_FRONTEND=noninteractive \
     WEB_BASE_URL=http://web:8000 \
     PROFILE=debian12 \
     CC=gcc \
-    WORK_ROOT=/tmp/gsb-runs
+    WORK_ROOT=/tmp/gsb-runs \
+    MIN_FREE_BYTES=67108864 \
+    GSB_DISK_FAULTS=0
+
+# 试跑工作目录：与镜像根分区隔离，容量/余量可独立观测与演示回收
+RUN mkdir -p /tmp/gsb-runs
 
 # bullseye 在 2026 年已进入归档：若默认源更新失败，自动切换到 archive.debian.org
 # 并关闭 Release 有效期校验，保证两种基础镜像在交付环境都能装齐 GCC。

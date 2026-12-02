@@ -5,7 +5,7 @@
     {
       "name": "FastAPI 网页启动并响应 /api/health",
       "ok": true,
-      "detail": "pid=2716"
+      "detail": "pid=2316"
     },
     {
       "name": "两个 Debian 工作器注册在线并上报 GCC 版本",
@@ -20,7 +20,7 @@
     {
       "name": "创建全候选轮次 R1（3 候选 × 2 环境 = 6 项试跑）",
       "ok": true,
-      "detail": "R-20261202-132149-891d"
+      "detail": "R-20261202-212034-aea0"
     },
     {
       "name": "R1 六项试跑全部执行完毕（含单项延迟）",
@@ -65,7 +65,7 @@
     {
       "name": "R1 判定 V2 不兼容（任一侧失败即拦截）",
       "ok": true,
-      "detail": "[debian11] 编译/链接失败（gcc-10 (Debian 10.2.1-6) 10.2.1 20210110）：/tmp/gsb-e2e-runs/J-38c669cbcb/gw_inspect.c:26:10: fatal error: sys/pidfd.h: No such file or directory /    26 | #include <sys/pidfd.h>   /* 仅 glibc >= 2.36 (Debian 12) 提供；Debian 11 缺失 */ /       |          ^~~~~~~~~~~~~ / compilation terminated."
+      "detail": "[debian11] 编译/链接失败（gcc-10 (Debian 10.2.1-6) 10.2.1 20210110）：/tmp/gsb-e2e-runs/J-18c0fbbd74/gw_inspect.c:26:10: fatal error: sys/pidfd.h: No such file or directory /    26 | #include <sys/pidfd.h>   /* 仅 glibc >= 2.36 (Debian 12) 提供；Debian 11 缺失 */ /       |          ^~~~~~~~~~~~~ / compilation terminated."
     },
     {
       "name": "V3 两侧均编译成功",
@@ -90,22 +90,22 @@
     {
       "name": "R1/V1 下载返回 200 且为 gzip tar",
       "ok": true,
-      "detail": "bytes=5805"
+      "detail": "bytes=5806"
     },
     {
       "name": "R1/gw-inspect-v2-pidfd 下载被门禁拒绝(409)",
       "ok": true,
-      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v2-pidfd \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132149-891d \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round_'"
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v2-pidfd \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-212034-aea0 \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round_'"
     },
     {
       "name": "R1/gw-inspect-v3-boundary-bug 下载被门禁拒绝(409)",
       "ok": true,
-      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v3-boundary-bug \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132149-891d \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",'"
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v3-boundary-bug \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-212034-aea0 \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",'"
     },
     {
       "name": "新轮 R2 在试跑完成前下载被拒(409)（旧轮结果不放行新轮）",
       "ok": true,
-      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v1-stable \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-132155-1b3e \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round'"
+      "detail": "code=409 body=b'{\"detail\":\"\\xe5\\x80\\x99\\xe9\\x80\\x89 gw-inspect-v1-stable \\xe5\\x9c\\xa8\\xe8\\xbd\\xae\\xe6\\xac\\xa1 R-20261202-212040-2b90 \\xe4\\xb8\\xad\\xe5\\xb0\\x9a\\xe6\\x9c\\xaa\\xe5\\x90\\x8c\\xe6\\x97\\xb6\\xe9\\x80\\x9a\\xe8\\xbf\\x87 Debian 11 \\xe4\\xb8\\x8e Debian 12 \\xe8\\xaf\\x95\\xe8\\xb7\\x91\",\"code\":\"ROUND_NOT_VERIFIED\",\"round'"
     },
     {
       "name": "旧轮 R1 的 V1 下载仍可用（轮次记录各自独立）",

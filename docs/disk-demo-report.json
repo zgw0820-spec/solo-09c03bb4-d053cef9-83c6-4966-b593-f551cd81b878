@@ -1,0 +1,100 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "FastAPI 网页启动",
+      "ok": true,
+      "detail": "port=8042"
+    },
+    {
+      "name": "两工作器上报真实试跑盘余量且默认接单",
+      "ok": true,
+      "detail": "deb12 free=52858478592 B"
+    },
+    {
+      "name": "正常余量下双端试跑跑通（真实 GCC）",
+      "ok": true,
+      "detail": "passed=2/2"
+    },
+    {
+      "name": "deb12 本机留下带标记的试跑目录（回收对象）",
+      "ok": true,
+      "detail": "dirs=['J-c6a5130bca']"
+    },
+    {
+      "name": "deb12 余量低于门槛自动暂停，页面可见暂停原因",
+      "ok": true,
+      "detail": "可用余量 10485760 B 低于门槛 524288000 B（差 513802240 B）"
+    },
+    {
+      "name": "deb11 不受影响，继续接单",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "暂停期间 deb12 试跑保持 queued 且 attempts=0（不消耗重试次数）",
+      "ok": true,
+      "detail": "jobs=[('939e', 'queued', 0), ('ce81', 'queued', 0)]"
+    },
+    {
+      "name": "余量读不到时暂停原因切换为 disk-unreadable",
+      "ok": true,
+      "detail": "试跑盘余量读不到：注入故障：磁盘余量读取被模拟为不可用（GSB_DISK_FAULTS）"
+    },
+    {
+      "name": "试跑期间可提交回收（202）",
+      "ok": true,
+      "detail": "RC-eb7c17d427"
+    },
+    {
+      "name": "回收保留正在使用的试跑目录（不因租约过期而清理）",
+      "ok": true,
+      "detail": "kept=['J-fec96f428d'] active=J-fec96f428d dir_existed_at_reclaim=True"
+    },
+    {
+      "name": "回收同时清理了 deb11 本机已不用的旧试跑目录",
+      "ok": true,
+      "detail": "reclaimed=3 bytes=75166"
+    },
+    {
+      "name": "被保留/后建的在用试跑顺利跑完并回传结果",
+      "ok": true,
+      "detail": "status=succeeded attempts=1"
+    },
+    {
+      "name": "长试跑结束后其带标记工作目录存在且未被回收误删",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "deb12 回收报告含逐项明细与前后余量",
+      "ok": true,
+      "detail": "actions=['reclaimed']"
+    },
+    {
+      "name": "注入未解除时回收后仍暂停（光回收不足以恢复，需余量达标）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "余量恢复到门槛以上后自动恢复接单（无需人工重启）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "恢复后排队试跑被认领执行，attempts 仅计 1（暂停期间原值保持）",
+      "ok": true,
+      "detail": "[('gw-inspect-v1-stable', 'succeeded', 1), ('gw-inspect-v3-boundary-bug', 'failed', 1)]"
+    },
+    {
+      "name": "恢复后新试跑重新生成带标记工作目录",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "网页快照包含两工作器磁盘/门槛/回收结果字段",
+      "ok": true,
+      "detail": ""
+    }
+  ]
+}

@@ -30,8 +30,14 @@ import subprocess
 import sys
 import urllib.request
 
-BASE = "http://deb.debian.org/debian/"
-INDEX_URL = BASE + "dists/bullseye/main/binary-amd64/Packages.xz"
+# bullseye 已于 2026 年归档：优先常规镜像，失败回退 archive.debian.org
+# （与 worker/Dockerfile 的兜底逻辑保持一致）。
+MIRROR_BASES = [
+    "http://deb.debian.org/debian/",
+    "http://archive.debian.org/debian/",
+]
+BASE = MIRROR_BASES[0]
+INDEX_PATH = "dists/bullseye/main/binary-amd64/Packages.xz"
 # 注意：bullseye 的 gcc-10 二进制包只依赖 libc6 运行时；
 # libc6-dev（头文件/crt）与 linux-libc-dev 由 gcc 元包拉入，这里显式作为种子。
 SEED = ["gcc-10", "libc6-dev", "libc-dev-bin", "linux-libc-dev"]
@@ -138,6 +144,20 @@ def download(url: str, out: str) -> None:
     raise RuntimeError(f"下载失败: {url}")
 
 
+def download_mirrored(rel_path: str, out: str) -> None:
+    """依次尝试常规镜像与归档站下载同一相对路径。"""
+    last_exc: Exception | None = None
+    for base in MIRROR_BASES:
+        try:
+            download(base + rel_path, out)
+            globals()["BASE"] = base  # 记录首个可用镜像，便于排查
+            return
+        except RuntimeError as exc:
+            last_exc = exc
+            log(f"  镜像 {base} 不可用，尝试下一个…")
+    raise RuntimeError(f"所有镜像均下载失败: {rel_path}（最后错误: {last_exc}）")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dl", default="/tmp/gsb-dl/deb11-debs")
@@ -149,8 +169,8 @@ def main() -> int:
     os.makedirs(args.root, exist_ok=True)
 
     if not os.path.exists(args.index):
-        log(f"下载索引 {INDEX_URL}")
-        download(INDEX_URL, args.index)
+        log("下载索引（依次尝试常规镜像与 archive.debian.org）")
+        download_mirrored(INDEX_PATH, args.index)
     pkgs = parse_packages(args.index)
     log(f"索引中共 {len(pkgs)} 个包")
 
@@ -160,10 +180,9 @@ def main() -> int:
     debs: list[str] = []
     for name in names:
         fn = pkgs[name]["Filename"]
-        url = BASE + fn
         out = os.path.join(args.dl, os.path.basename(fn))
         log(f"下载 {name} {pkgs[name].get('Version', '')}")
-        download(url, out)
+        download_mirrored(fn, out)
         debs.append(out)
 
     log(f"解包 {len(debs)} 个 deb 到 {args.root}")

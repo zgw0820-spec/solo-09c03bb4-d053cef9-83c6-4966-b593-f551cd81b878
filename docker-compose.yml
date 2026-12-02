@@ -12,6 +12,15 @@
 #   worker-deb11    debian:11 工作器，容器内 GCC 10 编译并运行巡检样例
 #   worker-deb12    debian:12 工作器，容器内 GCC 12 编译并运行巡检样例
 # 工作器不暴露端口，通过 compose 内部网络 HTTP 拉取任务、回传结果。
+#
+# 磁盘余量/回收演示：
+#   每个工作器把试跑目录挂到独立 tmpfs（默认 256m），网页“工作器试跑盘”卡片
+#   可设置最低余量门槛、发起回收。想演示“真实写满”：
+#     docker compose exec worker-deb12 sh -c 'dd if=/dev/zero of=/tmp/gsb-runs/fill bs=1M count=220'
+#   余量低于门槛后该工作器暂停接单；在页面发起回收（或删 fill）后余量恢复即自动接单。
+#   无特权/不想写盘时，可把 GSB_DISK_FAULTS 置 1，用控制文件模拟告急/读不到：
+#     echo 1048576 > /tmp/gsb-runs/.gsb-free-bytes      # 覆盖上报可用量为 1 MiB
+#     touch /tmp/gsb-runs/.gsb-force-disk-error         # 模拟余量读不到
 
 name: gsb-inspect-lab
 
@@ -56,6 +65,16 @@ services:
       WORKER_ID: worker-deb11
       CC: gcc
       POLL_INTERVAL: "2"
+      # 本机兜底门槛（字节，64 MiB）；网页可逐工作器覆盖并随心跳下发
+      MIN_FREE_BYTES: "67108864"
+      # 置 1 启用演示用磁盘故障注入控制文件（默认关闭，零副作用）
+      GSB_DISK_FAULTS: "0"
+    volumes:
+      # 独立小容量试跑盘：容量/余量与镜像根分区隔离，便于演示告急与回收
+      - type: tmpfs
+        target: /tmp/gsb-runs
+        tmpfs:
+          size: 268435456  # 256 MiB
     restart: unless-stopped
 
   worker-deb12:
@@ -75,4 +94,11 @@ services:
       WORKER_ID: worker-deb12
       CC: gcc
       POLL_INTERVAL: "2"
+      MIN_FREE_BYTES: "67108864"
+      GSB_DISK_FAULTS: "0"
+    volumes:
+      - type: tmpfs
+        target: /tmp/gsb-runs
+        tmpfs:
+          size: 268435456  # 256 MiB
     restart: unless-stopped
